@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#145c34">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>Firma Digital — Entrega de Uniforme y EPP</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com"/>
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet"/>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Nunito', sans-serif;
+            background: #f2f7f4;
+            color: #1c3326;
+            overscroll-behavior-y: contain;
+        }
+        .brand-green { background-color: #145c34; }
+        .text-brand { color: #145c34; }
+        .border-brand { border-color: #145c34; }
+
+        /* Área de firma: bloquea el scroll mientras el lápiz/dedo dibuja */
+        #signatureCanvas {
+            touch-action: none;
+            cursor: crosshair;
+            display: block;
+            width: 100%;
+            height: 220px;
+            background: #ffffff;
+        }
+
+        .card-shadow {
+            box-shadow: 0 4px 20px rgba(20, 92, 52, 0.08);
+        }
+
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.25);
+            border-top-color: #ffffff;
+            border-radius: 50%;
+            width: 44px;
+            height: 44px;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Logo oculto para incrustar en el PDF (mismo repositorio que el HTML) -->
+    <img src="LOGO.png" id="hiddenLogo" style="display:none;" alt="Logo">
+
+    <!-- OVERLAY DE CARGA -->
+    <div id="loadingOverlay" class="fixed inset-0 brand-green bg-opacity-95 z-50 flex flex-col items-center justify-center text-white px-6 text-center">
+        <div class="spinner mb-4"></div>
+        <h2 id="loadingTitle" class="text-lg font-extrabold tracking-wide uppercase">Sincronizando nómina...</h2>
+        <p id="loadingSub" class="text-sm text-emerald-100 mt-1">Conectando con Google Sheets</p>
+    </div>
+
+    <!-- BARRA SUPERIOR TIPO APP -->
+    <header class="brand-green text-white px-4 py-3 sticky top-0 z-30 shadow-md flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="bg-white rounded-lg p-1.5 shadow-sm">
+                <img src="LOGO.png" alt="Logo" class="h-7 w-auto object-contain">
+            </div>
+            <div>
+                <h1 class="text-sm font-black uppercase tracking-wider leading-tight">Entrega Digital EPP</h1>
+                <p class="text-[11px] text-emerald-200 font-semibold">Firma en pantalla • Verano 2027</p>
+            </div>
+        </div>
+        <button onclick="syncWorkers()" class="bg-white/15 active:bg-white/25 text-white px-3 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5">
+            <svg id="syncIcon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            Sincronizar
+        </button>
+    </header>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <main class="flex-1 w-full max-w-xl mx-auto p-4 pb-10">
+
+        <!-- ======================================================= -->
+        <!-- VISTA 1: BÚSQUEDA DE TRABAJADOR POR RUT O NOMBRE        -->
+        <!-- ======================================================= -->
+        <section id="viewSearch" class="space-y-4">
+            <div class="bg-white rounded-2xl p-4 card-shadow border border-emerald-900/10">
+                <label class="block text-xs font-extrabold uppercase text-brand tracking-wider mb-2">
+                    Buscar Trabajador (RUT o Nombre)
+                </label>
+                <div class="relative">
+                    <input type="text" id="searchInput" autocomplete="off"
+                        placeholder="Ej: 18128954 o Juan Perez..."
+                        class="w-full bg-[#f6faf7] border-2 border-emerald-900/20 focus:border-[#145c34] rounded-xl px-4 py-3.5 text-base font-bold outline-none transition">
+                    <button id="btnClearSearch" onclick="clearSearch()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 font-black px-2 py-1 text-lg">✕</button>
+                </div>
+
+                <!-- Filtros rápidos -->
+                <div class="grid grid-cols-2 gap-2 mt-3">
+                    <select id="filterParque" class="bg-[#f6faf7] border border-emerald-900/15 rounded-xl px-3 py-2.5 text-xs font-bold text-gray-700 outline-none">
+                        <option value="">Todos los Parques</option>
+                    </select>
+                    <select id="filterEstado" class="bg-[#f6faf7] border border-emerald-900/15 rounded-xl px-3 py-2.5 text-xs font-bold text-gray-700 outline-none">
+                        <option value="pendiente" selected>Solo Pendientes</option>
+                        <option value="">Todos los Estados</option>
+                        <option value="entregado">Ya Entregados</option>
+                    </select>
+                </div>
+
+                <div class="flex justify-between items-center mt-3 pt-2 border-t border-gray-100 text-xs font-bold text-gray-500">
+                    <span>Resultados encontrados:</span>
+                    <span id="resultCount" class="bg-emerald-50 text-brand px-2.5 py-0.5 rounded-full font-extrabold">0</span>
+                </div>
+            </div>
+
+            <!-- Lista de tarjetas de trabajadores -->
+            <div id="workerList" class="space-y-2.5"></div>
+        </section>
+
+        <!-- ======================================================= -->
+        <!-- VISTA 2: DETALLE DE UNIFORME Y RECIBIDO CON FIRMA       -->
+        <!-- ======================================================= -->
+        <section id="viewSign" class="hidden space-y-4">
+            <button onclick="backToSearch()" class="inline-flex items-center gap-1.5 text-sm font-extrabold text-brand bg-white px-4 py-2 rounded-xl card-shadow border border-emerald-900/10 active:scale-95 transition">
+                ← Volver al buscador
+            </button>
+
+            <!-- Datos del trabajador -->
+            <div class="bg-white rounded-2xl p-4 card-shadow border-l-4 border-brand">
+                <div class="flex justify-between items-start gap-2">
+                    <div>
+                        <p class="text-[11px] font-extrabold uppercase text-gray-400">Trabajador</p>
+                        <h2 id="wNombre" class="text-lg font-black text-gray-900 uppercase leading-snug"></h2>
+                    </div>
+                    <span id="wBadge" class="text-[10px] font-black px-2.5 py-1 rounded-full uppercase shrink-0"></span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-x-4 gap-y-2 mt-3 pt-3 border-t border-gray-100 text-xs">
+                    <div><span class="text-gray-400 font-bold block text-[10px]">RUT</span><span id="wRut" class="font-extrabold text-gray-800"></span></div>
+                    <div><span class="text-gray-400 font-bold block text-[10px]">PARQUE</span><span id="wParque" class="font-extrabold text-gray-800"></span></div>
+                    <div><span class="text-gray-400 font-bold block text-[10px]">ÁREA</span><span id="wArea" class="font-extrabold text-gray-800"></span></div>
+                    <div><span class="text-gray-400 font-bold block text-[10px]">CARGO</span><span id="wCargo" class="font-extrabold text-gray-800"></span></div>
+                    <div class="col-span-2"><span class="text-gray-400 font-bold block text-[10px]">CENTRO DE COSTO</span><span id="wCC" class="font-extrabold text-gray-800"></span></div>
+                </div>
+            </div>
+
+            <!-- Listado de ítems a recibir -->
+            <div class="bg-white rounded-2xl p-4 card-shadow border border-emerald-900/10">
+                <h3 class="text-xs font-black uppercase text-brand tracking-wider mb-3">Detalle de Uniforme y EPP a Recibir</h3>
+                <div class="overflow-hidden rounded-xl border border-gray-200">
+                    <table class="w-full text-left text-xs">
+                        <thead class="bg-[#145c34] text-white uppercase text-[10px]">
+                            <tr>
+                                <th class="py-2 px-2 text-center w-12">Cant.</th>
+                                <th class="py-2 px-2">Ítem / Prenda</th>
+                                <th class="py-2 px-2 text-center w-16">Talla</th>
+                            </tr>
+                        </thead>
+                        <tbody id="wItemsBody" class="divide-y divide-gray-100 font-bold text-gray-800"></tbody>
+                    </table>
+                </div>
+                <p class="text-[11px] italic text-gray-500 mt-3 text-center">
+                    "Declaro recibir conforme los elementos arriba detallados para mi uso personal y obligatorio durante la jornada laboral."
+                </p>
+            </div>
+
+            <!-- Recuadro de firma digital -->
+            <div class="bg-white rounded-2xl p-4 card-shadow border border-emerald-900/10">
+                <div class="flex justify-between items-center mb-2">
+                    <label class="text-xs font-black uppercase text-brand tracking-wider">Firma del Trabajador</label>
+                    <button type="button" onclick="clearSignature()" class="text-xs font-extrabold text-red-600 bg-red-50 px-3 py-1.5 rounded-lg active:bg-red-100">
+                        Borrar firma
+                    </button>
+                </div>
+
+                <div class="relative rounded-xl border-2 border-dashed border-gray-400 overflow-hidden bg-white">
+                    <canvas id="signatureCanvas"></canvas>
+                    <div id="sigPlaceholder" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-gray-300 select-none">
+                        <span class="text-sm font-bold">Firme aquí con lápiz o dedo</span>
+                    </div>
+                    <div class="pointer-events-none absolute bottom-7 left-6 right-6 border-b border-gray-300"></div>
+                </div>
+
+                <div class="flex justify-between items-center mt-2 text-[11px] font-bold text-gray-400">
+                    <span>Fecha acta: <strong id="wFechaHoy" class="text-gray-700"></strong></span>
+                    <span id="sigStatus" class="text-amber-600">Pendiente de firma</span>
+                </div>
+            </div>
+
+            <!-- Botón Guardar y Enviar a Drive -->
+            <button id="btnConfirmSign" onclick="confirmarYGuardar()" class="w-full brand-green active:bg-emerald-900 text-white font-black uppercase tracking-wider py-4 rounded-2xl shadow-lg text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]">
+                <span>✅ Confirmar y Guardar PDF en Drive</span>
+            </button>
+        </section>
+
+        <!-- ======================================================= -->
+        <!-- VISTA 3: CONFIRMACIÓN EXITOSA                           -->
+        <!-- ======================================================= -->
+        <section id="viewSuccess" class="hidden">
+            <div class="bg-white rounded-3xl p-6 card-shadow text-center space-y-4 border border-emerald-900/10 mt-4">
+                <div class="w-16 h-16 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto text-3xl font-black">
+                    ✓
+                </div>
+                <div>
+                    <h2 class="text-xl font-black text-gray-900">¡Entrega Registrada!</h2>
+                    <p id="successWorkerName" class="text-sm font-bold text-brand uppercase mt-1"></p>
+                    <p class="text-xs text-gray-500 mt-2">
+                        El acta firmada fue guardada automáticamente en Google Drive y el Excel quedó actualizado como <strong>ENTREGADO</strong>.
+                    </p>
+                </div>
+
+                <div class="space-y-2.5 pt-2">
+                    <a id="btnOpenDrivePdf" href="#" target="_blank" class="hidden w-full bg-emerald-50 text-brand border border-emerald-200 font-extrabold py-3.5 rounded-xl text-sm flex items-center justify-center gap-2">
+                        📄 Ver PDF en Google Drive
+                    </a>
+                    <button onclick="downloadLocalCopy()" class="w-full bg-gray-100 text-gray-700 font-extrabold py-3 rounded-xl text-xs uppercase tracking-wider">
+                        Descargar copia en el teléfono
+                    </button>
+                    <button onclick="nextWorker()" class="w-full brand-green text-white font-black uppercase tracking-wider py-4 rounded-xl shadow-md text-sm">
+                        Siguiente Trabajador →
+                    </button>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <script>
+        // URL ACTUALIZADA DE TU NUEVA IMPLEMENTACIÓN DE GOOGLE APPS SCRIPT
+        const URL_GOOGLE_SCRIPT = "https://script.google.com/macros/s/AKfycbxk4nfeo7SR-GFzufQ9XSzN6H2xQT2znNo_Rc97IrqzIvMQJaTs51T0ZonFKJ-eYUnL/exec";
+        const infoKeywordsExact = ['nombre', 'rut', 'cargo', 'centro costo', 'cc', 'parque', 'id', 'modelo botín', 'modelo botin', 'doble dotación', 'doble dotacion', 'area', 'área', 'entregado'];
+
+        let allWorkers = [];
+        let infoColumnsOrder = [];
+        let selectedWorker = null;
+        let lastGeneratedPdfDoc = null;
+        let lastGeneratedFileName = "Acta.pdf";
+
+        // Elementos UI
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        const loadingTitle = document.getElementById('loadingTitle');
+        const loadingSub = document.getElementById('loadingSub');
+        const viewSearch = document.getElementById('viewSearch');
+        const viewSign = document.getElementById('viewSign');
+        const viewSuccess = document.getElementById('viewSuccess');
+        const searchInput = document.getElementById('searchInput');
+        const btnClearSearch = document.getElementById('btnClearSearch');
+        const filterParque = document.getElementById('filterParque');
+        const filterEstado = document.getElementById('filterEstado');
+        const workerList = document.getElementById('workerList');
+        const resultCount = document.getElementById('resultCount');
+
+        // ============================================================
+        // 1. CARGA Y SINCRONIZACIÓN DE DATOS DESDE GOOGLE SHEETS
+        // ============================================================
+        function showLoader(title, sub) {
+            loadingTitle.textContent = title;
+            loadingSub.textContent = sub;
+            loadingOverlay.classList.remove('hidden');
+        }
+        function hideLoader() {
+            loadingOverlay.classList.add('hidden');
+        }
+
+        async function syncWorkers() {
+            const syncIcon = document.getElementById('syncIcon');
+            syncIcon.classList.add('animate-spin');
+            showLoader("Sincronizando nómina...", "Leyendo planilla desde Google Sheets");
+
+            try {
+                const res = await fetch(URL_GOOGLE_SCRIPT + "?t=" + Date.now());
+                if (!res.ok) throw new Error("Error HTTP: " + res.status);
+                const data = await res.json();
+                if (data.error) throw new Error(data.error);
+                if (!data.xlsxBase64) throw new Error("Respuesta sin datos.");
+
+                const workbook = XLSX.read(data.xlsxBase64, { type: 'base64' });
+                allWorkers = [];
+                infoColumnsOrder = [];
+
+                workbook.SheetNames.forEach(sheetName => {
+                    if (sheetName.toUpperCase().startsWith("ENTREGADA") || sheetName.toUpperCase() === "CONSUMO GENERAL") return;
+
+                    const sheet = workbook.Sheets[sheetName];
+                    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+                    if (rows.length < 2) return;
+
+                    let headerRowIdx = -1;
+                    for (let i = 0; i < Math.min(5, rows.length); i++) {
+                        if (rows[i] && rows[i].some(cell => cell && cell.toString().toLowerCase().includes('nombre'))) {
+                            headerRowIdx = i; break;
+                        }
+                    }
+                    if (headerRowIdx === -1) return;
+
+                    let qtyRowIdx = (headerRowIdx === 1) ? 0 : ((headerRowIdx === 0) ? 1 : headerRowIdx - 1);
+                    const headers = rows[headerRowIdx];
+                    const qtyRow = rows[qtyRowIdx] || [];
+                    let sheetInfoCols = [], sheetEppCols = [];
+
+                    headers.forEach((headerName, idx) => {
+                        if (!headerName) return;
+                        const hStr = headerName.toString().trim();
+                        const hLower = hStr.toLowerCase();
+                        if (infoKeywordsExact.includes(hLower)) {
+                            sheetInfoCols.push({ name: hStr, index: idx });
+                            if (!infoColumnsOrder.includes(hStr) && hLower !== 'entregado') infoColumnsOrder.push(hStr);
+                        } else {
+                            let qty = qtyRow[idx];
+                            qty = (qty !== undefined && qty !== null && qty !== '' && !isNaN(qty)) ? Number(qty) : 1;
+                            sheetEppCols.push({ name: hStr, index: idx, qty: qty });
+                        }
+                    });
+
+                    const entregadoColInfo = sheetInfoCols.find(c => c.name.toLowerCase() === 'entregado');
+
+                    for (let i = Math.max(headerRowIdx, qtyRowIdx) + 1; i < rows.length; i++) {
+                        const row = rows[i];
+                        if (!row || row.length === 0) continue;
+                        const nameCol = sheetInfoCols.find(c => c.name.toLowerCase().includes('nombre'));
+                        if (!nameCol || !row[nameCol.index]) continue;
+
+                        let cellEstado = entregadoColInfo && row[entregadoColInfo.index] ? row[entregadoColInfo.index].toString().trim().toUpperCase() : '';
+                        let estadoFinal = 'pendiente';
+                        if (cellEstado === 'SI' || cellEstado === 'TRUE' || cellEstado === 'ENTREGADO') estadoFinal = 'entregado';
+                        else if (cellEstado === 'DESVINCULADO') estadoFinal = 'desvinculado';
+                        else if (cellEstado === 'LICENCIA') estadoFinal = 'licencia';
+                        else if (cellEstado === 'VACACIONES') estadoFinal = 'vacaciones';
+
+                        let worker = {
+                            id: sheetName + '_' + i,
+                            nombre: row[nameCol.index],
+                            sheet: sheetName,
+                            estado: estadoFinal,
+                            info: {},
+                            epps: [],
+                            rawRow: row
+                        };
+
+                        sheetInfoCols.forEach(col => {
+                            if (col.name.toLowerCase() !== 'entregado') worker.info[col.name] = row[col.index] || '';
+                        });
+
+                        sheetEppCols.forEach(col => {
+                            const cellValue = row[col.index];
+                            if (cellValue !== undefined && cellValue !== null && cellValue.toString().trim() !== '') {
+                                worker.epps.push({ name: col.name, qty: col.qty, detail: cellValue });
+                            }
+                        });
+
+                        allWorkers.push(worker);
+                    }
+                });
+
+                populateParques();
+                renderWorkerList();
+            } catch (err) {
+                alert("Error al sincronizar: " + err.message);
+            } finally {
+                syncIcon.classList.remove('animate-spin');
+                hideLoader();
+            }
+        }
+
+        function getField(worker, ...keywords) {
+            const col = infoColumnsOrder.find(c => {
+                let cl = c.toLowerCase();
+                return keywords.some(k => cl === k || cl.includes(k));
+            });
+            const val = col ? worker.info[col] : '';
+            return (val !== undefined && val !== null) ? String(val).trim() : '';
+        }
+
+        function normalizeRut(str) {
+            return String(str || '').toLowerCase().replace(/[^0-9k]/g, '');
+        }
+
+        function populateParques() {
+            const currentVal = filterParque.value;
+            const parques = [...new Set(allWorkers.map(w => getField(w, 'parque')).filter(Boolean))].sort();
+            filterParque.innerHTML = '<option value="">Todos los Parques</option>';
+            parques.forEach(p => {
+                const opt = document.createElement('option');
+                opt.value = p; opt.textContent = p;
+                if (p === currentVal) opt.selected = true;
+                filterParque.appendChild(opt);
+            });
+        }
+
+        // ============================================================
+        // 2. BUSCADOR Y LISTADO DE TRABAJADORES
+        // ============================================================
+        function renderWorkerList() {
+            const query = searchInput.value.trim().toLowerCase();
+            const queryRutClean = normalizeRut(query);
+            const pVal = filterParque.value;
+            const stVal = filterEstado.value;
+
+            btnClearSearch.classList.toggle('hidden', query.length === 0);
+
+            const filtered = allWorkers.filter(w => {
+                if (stVal && w.estado !== stVal) return false;
+                if (pVal && getField(w, 'parque') !== pVal) return false;
+                if (query) {
+                    const nombre = getField(w, 'nombre').toLowerCase();
+                    const rutRaw = getField(w, 'rut').toLowerCase();
+                    const rutClean = normalizeRut(rutRaw);
+                    const matchName = nombre.includes(query);
+                    const matchRut = rutRaw.includes(query) || (queryRutClean.length > 0 && rutClean.includes(queryRutClean));
+                    if (!matchName && !matchRut) return false;
+                }
+                return true;
+            });
+
+            resultCount.textContent = filtered.length;
+
+            if (filtered.length === 0) {
+                workerList.innerHTML = `
+                    <div class="bg-white rounded-2xl p-8 text-center text-gray-400 font-bold text-sm border border-dashed border-gray-300">
+                        No se encontraron trabajadores con ese criterio.
+                    </div>`;
+                return;
+            }
+
+            const slice = filtered.slice(0, 50);
+            let html = '';
+
+            slice.forEach(w => {
+                const nombre = getField(w, 'nombre');
+                const rut = getField(w, 'rut');
+                const parque = getField(w, 'parque');
+                const area = getField(w, 'area', 'área');
+                const badge = getBadgeInfo(w.estado);
+
+                html += `
+                    <button onclick="selectWorker('${w.id}')" class="w-full text-left bg-white rounded-2xl p-4 card-shadow border border-emerald-900/10 active:scale-[0.98] transition flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 mb-1">
+                                <span class="text-xs font-black text-brand bg-emerald-50 px-2 py-0.5 rounded-md">${rut || 'SIN RUT'}</span>
+                                <span class="text-[10px] font-black px-2 py-0.5 rounded-full uppercase ${badge.cls}">${badge.text}</span>
+                            </div>
+                            <p class="font-extrabold text-sm text-gray-900 truncate uppercase">${nombre}</p>
+                            <p class="text-[11px] font-semibold text-gray-500 truncate">${parque} • ${area} • ${w.epps.length} ítems</p>
+                        </div>
+                        <span class="text-brand font-black text-xl shrink-0">›</span>
+                    </button>
+                `;
+            });
+
+            if (filtered.length > 50) {
+                html += `<p class="text-center text-xs font-bold text-gray-400 py-2">Mostrando 50 de ${filtered.length}. Escribe el RUT para filtrar más rápido.</p>`;
+            }
+
+            workerList.innerHTML = html;
+        }
+
+        function getBadgeInfo(estado) {
+            if (estado === 'entregado') return { text: '✓ Entregado', cls: 'bg-emerald-100 text-emerald-800' };
+            if (estado === 'desvinculado') return { text: 'Desvinculado', cls: 'bg-red-100 text-red-700' };
+            if (estado === 'licencia') return { text: 'Licencia', cls: 'bg-amber-100 text-amber-800' };
+            if (estado === 'vacaciones') return { text: 'Vacaciones', cls: 'bg-blue-100 text-blue-800' };
+            return { text: 'Pendiente', cls: 'bg-gray-100 text-gray-600' };
+        }
+
+        function clearSearch() {
+            searchInput.value = '';
+            renderWorkerList();
+            searchInput.focus();
+        }
+
+        searchInput.addEventListener('input', renderWorkerList);
+        filterParque.addEventListener('change', renderWorkerList);
+        filterEstado.addEventListener('change', renderWorkerList);
+
+        // ============================================================
+        // 3. PROCESAR ÍTEMS DEL TRABAJADOR (Incluye regla PV2 y Botines)
+        // ============================================================
+        function getResolvedItems(worker) {
+            const items = [];
+            worker.epps.forEach((epp, index) => {
+                let detalle = epp.detail;
+                if (detalle && (detalle.toString().toUpperCase() === 'X' || detalle.toString() === '1' || detalle.toString().toUpperCase() === 'SI')) {
+                    detalle = '';
+                }
+
+                let upName = epp.name.toUpperCase();
+                let displayNames = [epp.name];
+
+                if (upName === 'TALLA BOTÍN' || upName === 'TALLA BOTIN') {
+                    const modeloBotin = getField(worker, 'modelo botín', 'modelo botin');
+                    if (modeloBotin) {
+                        displayNames = modeloBotin.toString().split(/\s*\/\s*|\s+y\s+/i).map(s => s.trim()).filter(Boolean);
+                    } else {
+                        displayNames = ['BOTÍN'];
+                    }
+                }
+
+                // Regla estricta para PV2 segundo ítem (Columna J ítem, Columna H talla)
+                if (worker.sheet.trim().toUpperCase() === 'PV2' && index === 1) {
+                    const valColH = worker.rawRow[7];
+                    const valColJ = worker.rawRow[9];
+                    if (valColJ !== undefined && valColJ.toString().trim() !== '') {
+                        displayNames = [valColJ.toString().toUpperCase()];
+                    }
+                    detalle = (valColH !== undefined && valColH.toString().trim() !== '') ? valColH.toString().toUpperCase() : '';
+                }
+
+                displayNames.forEach(dName => {
+                    items.push({
+                        qty: epp.qty,
+                        name: dName.toString().toUpperCase(),
+                        size: detalle ? detalle.toString().toUpperCase() : '-'
+                    });
+                });
+            });
+            return items;
+        }
+
+        // ============================================================
+        // 4. SELECCIÓN DE TRABAJADOR Y PANEL DE FIRMA (CANVAS)
+        // ============================================================
+        window.selectWorker = function(id) {
+            const w = allWorkers.find(x => x.id === id);
+            if (!w) return;
+
+            if (w.estado === 'entregado') {
+                if (!confirm(`${getField(w, 'nombre')} ya figura como ENTREGADO.\n¿Deseas generar una nueva firma digital de todas formas?`)) return;
+            }
+
+            selectedWorker = w;
+            document.getElementById('wNombre').textContent = getField(w, 'nombre');
+            document.getElementById('wRut').textContent = getField(w, 'rut') || '-';
+            document.getElementById('wParque').textContent = getField(w, 'parque') || '-';
+            document.getElementById('wArea').textContent = getField(w, 'area', 'área') || '-';
+            document.getElementById('wCargo').textContent = getField(w, 'cargo') || '-';
+            document.getElementById('wCC').textContent = getField(w, 'centro', 'costo') || '-';
+
+            const badge = getBadgeInfo(w.estado);
+            const wBadge = document.getElementById('wBadge');
+            wBadge.textContent = badge.text;
+            wBadge.className = `text-[10px] font-black px-2.5 py-1 rounded-full uppercase shrink-0 ${badge.cls}`;
+
+            const hoy = new Date();
+            document.getElementById('wFechaHoy').textContent =
+                String(hoy.getDate()).padStart(2, '0') + ' / ' +
+                String(hoy.getMonth() + 1).padStart(2, '0') + ' / ' +
+                hoy.getFullYear();
+
+            const items = getResolvedItems(w);
+            const tbody = document.getElementById('wItemsBody');
+            if (items.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="3" class="py-4 text-center text-gray-400">Sin elementos asignados</td></tr>';
+            } else {
+                tbody.innerHTML = items.map(it => `
+                    <tr>
+                        <td class="py-2.5 px-2 text-center text-brand font-black">${it.qty}</td>
+                        <td class="py-2.5 px-2">${it.name}</td>
+                        <td class="py-2.5 px-2 text-center">${it.size}</td>
+                    </tr>
+                `).join('');
+            }
+
+            viewSearch.classList.add('hidden');
+            viewSuccess.classList.add('hidden');
+            viewSign.classList.remove('hidden');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+
+            setTimeout(initSignatureCanvas, 50);
+        };
+
+        window.backToSearch = function() {
+            viewSign.classList.add('hidden');
+            viewSuccess.classList.add('hidden');
+            viewSearch.classList.remove('hidden');
+            renderWorkerList();
+        };
+
+        // --- Lógica del Canvas de Firma (Optimizado para lápiz óptico y dedo) ---
+        const canvas = document.getElementById('signatureCanvas');
+        const ctx = canvas.getContext('2d');
+        let isDrawing = false;
+        let hasSigned = false;
+
+        function initSignatureCanvas() {
+            const ratio = Math.max(window.devicePixelRatio || 1, 1);
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = rect.width * ratio;
+            canvas.height = rect.height * ratio;
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.scale(ratio, ratio);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = '#0b192c';
+            ctx.lineWidth = 2.6;
+            clearSignature();
+        }
+
+        function getCanvasPoint(e) {
+            const rect = canvas.getBoundingClientRect();
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        }
+
+        canvas.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            canvas.setPointerCapture(e.pointerId);
+            isDrawing = true;
+            const pt = getCanvasPoint(e);
+            ctx.beginPath();
+            ctx.moveTo(pt.x, pt.y);
+
+            if (!hasSigned) {
+                hasSigned = true;
+                document.getElementById('sigPlaceholder').classList.add('hidden');
+                const statusEl = document.getElementById('sigStatus');
+                statusEl.textContent = '✓ Firma capturada';
+                statusEl.className = 'text-emerald-700 font-extrabold';
+            }
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+            if (!isDrawing) return;
+            e.preventDefault();
+            const pt = getCanvasPoint(e);
+            ctx.lineTo(pt.x, pt.y);
+            ctx.stroke();
+        });
+
+        function stopDrawing() {
+            if (!isDrawing) return;
+            isDrawing = false;
+            ctx.closePath();
+        }
+        canvas.addEventListener('pointerup', stopDrawing);
+        canvas.addEventListener('pointercancel', stopDrawing);
+
+        window.clearSignature = function() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            hasSigned = false;
+            document.getElementById('sigPlaceholder').classList.remove('hidden');
+            const statusEl = document.getElementById('sigStatus');
+            statusEl.textContent = 'Pendiente de firma';
+            statusEl.className = 'text-amber-600';
+        };
+
+        // ============================================================
+        // 5. GENERAR PDF VECTORIAL CON LOGO + FIRMA Y SUBIR A DRIVE
+        // ============================================================
+        function getLogoBase64() {
+            return new Promise((resolve) => {
+                const img = document.getElementById('hiddenLogo');
+                if (!img || !img.complete || img.naturalWidth === 0) return resolve(null);
+                try {
+                    const c = document.createElement('canvas');
+                    c.width = img.naturalWidth;
+                    c.height = img.naturalHeight;
+                    const cctx = c.getContext('2d');
+                    cctx.drawImage(img, 0, 0);
+                    resolve({
+                        dataUrl: c.toDataURL('image/png'),
+                        ratio: img.naturalWidth / img.naturalHeight
+                    });
+                } catch (e) {
+                    resolve(null);
+                }
+            });
+        }
+
+        async function buildOfficialPDF(worker, signatureDataUrl, sigAspectRatio) {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+            const pageW = doc.internal.pageSize.getWidth(); // 215.9mm
+            const pageH = doc.internal.pageSize.getHeight(); // 279.4mm
+            const margin = 18;
+            const green = [20, 92, 52]; // #145c34
+
+            // 1. Cabecera: Logo + Título
+            const logoInfo = await getLogoBase64();
+            if (logoInfo) {
+                const logoW = 58;
+                const logoH = logoW / logoInfo.ratio;
+                doc.addImage(logoInfo.dataUrl, 'PNG', margin, 14, logoW, Math.min(logoH, 24));
+            } else {
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(14);
+                doc.setTextColor(...green);
+                doc.text('PARQUE DEL RECUERDO', margin, 24);
+            }
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(12);
+            doc.setTextColor(...green);
+            doc.text('ACTA DE RECEPCIÓN DE EQUIPO DE PROTECCIÓN', margin + 66, 21);
+            doc.text('PERSONAL Y UNIFORME', margin + 66, 27);
+
+            doc.setDrawColor(...green);
+            doc.setLineWidth(1);
+            doc.line(margin, 37, pageW - margin, 37);
+
+            // 2. Cuadro de Datos del Trabajador
+            const nombre = getField(worker, 'nombre').toUpperCase();
+            const rut = getField(worker, 'rut').toUpperCase();
+            const parque = getField(worker, 'parque').toUpperCase();
+            const area = getField(worker, 'area', 'área').toUpperCase();
+            const cargo = getField(worker, 'cargo').toUpperCase();
+            const cc = getField(worker, 'centro', 'costo').toUpperCase();
+
+            const boxTop = 44;
+            doc.setDrawColor(...green);
+            doc.setLineWidth(1);
+            doc.line(margin + 1, boxTop, margin + 1, boxTop + 26);
+
+            const col1X = margin + 5;
+            const col2X = margin + 96;
+            const drawInfoRow = (x, y, label, val, maxW) => {
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(7.5);
+                doc.setTextColor(...green);
+                doc.text(label, x, y);
+                doc.setFontSize(8.5);
+                doc.setTextColor(0, 0, 0);
+                const clipped = doc.splitTextToSize(val || '-', maxW)[0];
+                doc.text(clipped, x + 28, y);
+                doc.setDrawColor(229, 231, 235);
+                doc.setLineWidth(0.3);
+                doc.line(x, y + 2, x + 84, y + 2);
+            };
+
+            drawInfoRow(col1X, boxTop + 5, 'NOMBRE', nombre, 56);
+            drawInfoRow(col2X, boxTop + 5, 'RUT', rut, 54);
+            drawInfoRow(col1X, boxTop + 14, 'PARQUE', parque, 56);
+            drawInfoRow(col2X, boxTop + 14, 'ÁREA', area, 54);
+            drawInfoRow(col1X, boxTop + 23, 'CARGO', cargo, 56);
+            drawInfoRow(col2X, boxTop + 23, 'CENTRO COSTO', cc, 54);
+
+            // 3. Tabla de Ítems
+            const items = getResolvedItems(worker);
+            const tableBodyData = items.length > 0
+                ? items.map(it => [String(it.qty), it.name, it.size === '-' ? '' : it.size])
+                : [['-', 'SIN ELEMENTOS ASIGNADOS', '-']];
+
+            doc.autoTable({
+                startY: 78,
+                margin: { left: margin, right: margin },
+                head: [['CANTIDAD', 'ITEM', 'TALLA']],
+                body: tableBodyData,
+                theme: 'plain',
+                headStyles: {
+                    textColor: [156, 163, 175],
+                    fontSize: 8,
+                    fontStyle: 'bold',
+                    cellPadding: { top: 2, bottom: 3, left: 2, right: 2 }
+                },
+                bodyStyles: {
+                    textColor: [31, 41, 55],
+                    fontSize: 9,
+                    fontStyle: 'bold',
+                    cellPadding: { top: 3.5, bottom: 3.5, left: 2, right: 2 },
+                    lineColor: [229, 231, 235],
+                    lineWidth: { bottom: 0.3 }
+                },
+                columnStyles: {
+                    0: { halign: 'center', cellWidth: 25 },
+                    1: { halign: 'left' },
+                    2: { halign: 'center', cellWidth: 28 }
+                },
+                didParseCell: function(data) {
+                    if (data.section === 'head' && (data.column.index === 0 || data.column.index === 2)) {
+                        data.cell.styles.halign = 'center';
+                    }
+                }
+            });
+
+            let y = doc.lastAutoTable.finalY + 2;
+
+            // Línea verde cierre tabla
+            doc.setDrawColor(...green);
+            doc.setLineWidth(1);
+            doc.line(margin, y, pageW - margin, y);
+            y += 14;
+
+            if (y > pageH - 72) {
+                doc.addPage();
+                y = 25;
+            }
+
+            // 4. Declaración
+            doc.setDrawColor(229, 231, 235);
+            doc.setLineWidth(0.3);
+            doc.line(margin, y, pageW - margin, y);
+            y += 7;
+
+            doc.setFont('helvetica', 'italic');
+            doc.setFontSize(9);
+            doc.setTextColor(75, 85, 99);
+            doc.text(
+                'Declaro recibir conforme los elementos arriba detallados para mi uso personal y obligatorio durante la jornada laboral.',
+                pageW / 2, y, { align: 'center', maxWidth: pageW - margin * 2 }
+            );
+            y += 18;
+
+            // 5. Bloque Fecha (izquierda) y Firma Digital (derecha)
+            const hoy = new Date();
+            const fechaActual =
+                String(hoy.getDate()).padStart(2, '0') + ' / ' +
+                String(hoy.getMonth() + 1).padStart(2, '0') + ' / ' +
+                hoy.getFullYear();
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(...green);
+            doc.text('FECHA DE ENTREGA', margin, y);
+
+            doc.setFontSize(12);
+            doc.setTextColor(40, 40, 40);
+            doc.text(fechaActual, margin + 27, y + 20, { align: 'center' });
+
+            doc.setDrawColor(0, 0, 0);
+            doc.setLineWidth(0.7);
+            doc.line(margin, y + 24, margin + 55, y + 24);
+
+            // Recuadro de firma manteniendo proporción natural del trazo
+            const sigBoxW = 82;
+            const sigBoxH = 28;
+            const sigBoxX = pageW - margin - sigBoxW;
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(...green);
+            doc.text('FIRMA DEL TRABAJADOR', sigBoxX, y);
+
+            doc.setDrawColor(0, 0, 0);
+            doc.setLineWidth(0.6);
+            doc.roundedRect(sigBoxX, y + 3, sigBoxW, sigBoxH, 1.5, 1.5);
+
+            if (signatureDataUrl) {
+                const maxW = sigBoxW - 4;
+                const maxH = sigBoxH - 4;
+                let drawW = maxW;
+                let drawH = drawW / (sigAspectRatio || 1.6);
+                if (drawH > maxH) {
+                    drawH = maxH;
+                    drawW = drawH * (sigAspectRatio || 1.6);
+                }
+                const drawX = sigBoxX + (sigBoxW - drawW) / 2;
+                const drawY = y + 3 + (sigBoxH - drawH) / 2;
+                doc.addImage(signatureDataUrl, 'PNG', drawX, drawY, drawW, drawH);
+            }
+
+            doc.setLineWidth(0.4);
+            doc.line(sigBoxX, y + 3 + sigBoxH + 3, sigBoxX + sigBoxW, y + 3 + sigBoxH + 3);
+            doc.setFontSize(8);
+            doc.setTextColor(0, 0, 0);
+            doc.text(nombre, sigBoxX + sigBoxW / 2, y + 3 + sigBoxH + 7, { align: 'center', maxWidth: sigBoxW });
+
+            // Sello de trazabilidad digital
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7);
+            doc.setTextColor(150, 150, 150);
+            const horaStr = hoy.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+            doc.text(`Firmado digitalmente el ${fechaActual} a las ${horaStr} • RUT ${rut}`, pageW / 2, pageH - 10, { align: 'center' });
+
+            return doc;
+        }
+
+        window.confirmarYGuardar = async function() {
+            if (!selectedWorker) return;
+            if (!hasSigned) {
+                alert("El trabajador debe firmar en el recuadro antes de confirmar.");
+                return;
+            }
+
+            showLoader("Generando y guardando PDF...", "Subiendo acta firmada a Google Drive y actualizando Excel");
+
+            try {
+                const signatureDataUrl = canvas.toDataURL('image/png');
+                const sigAspectRatio = canvas.width / canvas.height;
+                const doc = await buildOfficialPDF(selectedWorker, signatureDataUrl, sigAspectRatio);
+                lastGeneratedPdfDoc = doc;
+
+                const cleanRut = getField(selectedWorker, 'rut').replace(/[^a-zA-Z0-9-]/g, '') || 'SIN_RUT';
+                const cleanName = getField(selectedWorker, 'nombre').replace(/[^a-zA-Z0-9 ]/g, '').trim();
+                lastGeneratedFileName = `ACTA_${cleanRut}_${cleanName}.pdf`;
+
+                const pdfDataUri = doc.output('datauristring');
+                const pdfBase64 = pdfDataUri.split(',')[1];
+
+                const payload = {
+                    action: 'saveSignedPDF',
+                    sheet: selectedWorker.sheet,
+                    nombre: selectedWorker.nombre,
+                    rut: getField(selectedWorker, 'rut'),
+                    parque: getField(selectedWorker, 'parque'),
+                    pdfBase64: pdfBase64
+                };
+
+                const response = await fetch(URL_GOOGLE_SCRIPT, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await response.json();
+                if (!result.success) {
+                    throw new Error(result.error || "No se pudo guardar el archivo en Google Drive.");
+                }
+
+                selectedWorker.estado = 'entregado';
+
+                document.getElementById('successWorkerName').textContent = getField(selectedWorker, 'nombre');
+                const driveBtn = document.getElementById('btnOpenDrivePdf');
+                if (result.pdfUrl) {
+                    driveBtn.href = result.pdfUrl;
+                    driveBtn.classList.remove('hidden');
+                } else {
+                    driveBtn.classList.add('hidden');
+                }
+
+                viewSign.classList.add('hidden');
+                viewSuccess.classList.remove('hidden');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+
+            } catch (err) {
+                alert("Hubo un problema al guardar en Drive:\n" + err.message + "\n\nVerifica que la implementación en Apps Script tenga acceso 'Cualquier persona' y permisos de Drive aceptados.");
+            } finally {
+                hideLoader();
+            }
+        };
+
+        window.downloadLocalCopy = function() {
+            if (lastGeneratedPdfDoc) {
+                lastGeneratedPdfDoc.save(lastGeneratedFileName);
+            }
+        };
+
+        window.nextWorker = function() {
+            selectedWorker = null;
+            searchInput.value = '';
+            viewSuccess.classList.add('hidden');
+            viewSearch.classList.remove('hidden');
+            renderWorkerList();
+            searchInput.focus();
+        };
+
+        document.addEventListener('DOMContentLoaded', syncWorkers);
+    </script>
+</body>
+</html>
