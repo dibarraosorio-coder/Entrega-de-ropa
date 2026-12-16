@@ -175,9 +175,10 @@
             .p-date-text { font-size: 12pt; text-align: center; letter-spacing: 2px; margin-bottom: 5px; color: #4b5563; }
             .p-thick-line { border-bottom: 2px solid #000; width: 100%; }
             .p-sig-right { width: 320px; }
-            .p-sig-box { border: 2px solid #000; height: 86px; width: 100%; border-radius: 4px; margin-bottom: 5px; display: flex; align-items: center; justify-content: center; padding: 6px; box-sizing: border-box; overflow: hidden; }
+            /* Contenedor en bloque con dimensiones fijas para evitar colapso de SVG en impresión */
+            .p-sig-box { border: 2px solid #000; height: 86px; width: 320px; border-radius: 4px; margin-bottom: 5px; display: block; padding: 6px; box-sizing: border-box; overflow: hidden; text-align: center; }
             .p-sig-name-line { border-top: 1px solid #000; padding-top: 5px; text-align: center; font-size: 8pt; font-weight: bold; text-transform: uppercase; }
-            .p-mini-sig { height: 28px; width: 100%; max-width: 110px; margin: 0 auto; display: flex; align-items: center; justify-content: center; }
+            .p-mini-sig { height: 28px; width: 110px; margin: 0 auto; display: block; text-align: center; }
         }
     </style>
 </head>
@@ -401,21 +402,25 @@
         }
 
         function makeWorkerKey(sheet, nombre) {
-            return String(sheet || '').trim().toUpperCase() + '|||' + String(nombre || '').trim().toUpperCase();
+            return String(sheet || '').replace(/\s+/g, ' ').trim().toUpperCase() + '|||' + String(nombre || '').replace(/\s+/g, ' ').trim().toUpperCase();
+        }
+
+        function normalizeNameOnly(nombre) {
+            return String(nombre || '').replace(/\s+/g, ' ').trim().toUpperCase();
         }
 
         function normalizeRut(str) {
             return String(str || '').toLowerCase().replace(/[^0-9k]/g, '');
         }
 
-        // Convierte la firma vectorial guardada ("W,H|M...L...") en un SVG nítido y seguro para impresión
+        // Convierte la firma vectorial ("W,H|M...L...") en SVG con dimensiones explícitas para que Chrome Print nunca la colapse
         function renderSignatureSvgHTML(sigData, isMini = false) {
             if (!sigData || typeof sigData !== 'string' || !sigData.includes('|')) return '';
             const parts = sigData.split('|');
             const dims = parts[0].split(',');
             const w = parseFloat(dims[0]);
             const h = parseFloat(dims[1]);
-            const pathD = parts[1] || '';
+            const pathD = (parts[1] || '').trim();
 
             if (!isFinite(w) || !isFinite(h) || w <= 0 || h <= 0) return '';
             if (!/^[0-9ML\s.-]+$/.test(pathD)) return '';
@@ -425,7 +430,10 @@
                 ? Math.max(2.8, Math.min(6, maxDim * 0.025)).toFixed(1)
                 : Math.max(2.2, Math.min(4.5, maxDim * 0.016)).toFixed(1);
 
-            return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" style="max-width:100%; max-height:100%; width:auto; height:100%; display:block;"><path d="${pathD}" fill="none" stroke="#0b192c" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+            const targetW = isMini ? 110 : 304;
+            const targetH = isMini ? 28 : 70;
+
+            return `<svg xmlns="http://www.w3.org/2000/svg" width="${targetW}" height="${targetH}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" style="width:${targetW}px; height:${targetH}px; max-width:100%; max-height:100%; display:block; margin:0 auto;"><path d="${pathD}" fill="none" stroke="#0b192c" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
         }
 
         let allWorkers = [];
@@ -434,6 +442,7 @@
         let pendingByWorker = {};
         let signaturesByKey = {};
         let signaturesByRut = {};
+        let signaturesByName = {};
         let infoColumnsOrder = [];
         let eppColumnsOrder = [];
         
@@ -477,7 +486,7 @@
                     const workbook = XLSX.read(data.xlsxBase64, { type: 'base64' });
                     allWorkers = []; infoColumnsOrder = []; eppColumnsOrder = [];
                     pendingRecords = []; pendingByWorker = {};
-                    signaturesByKey = {}; signaturesByRut = {};
+                    signaturesByKey = {}; signaturesByRut = {}; signaturesByName = {};
 
                     // 1. Leer hoja FIRMAS si existe (fecha, hoja, rut, nombre, tipo, pdfUrl, firmaSvg)
                     const firmasSheetName = workbook.SheetNames.find(s => s.trim().toUpperCase() === 'FIRMAS');
@@ -498,6 +507,10 @@
                             if (row[2]) {
                                 const rClean = normalizeRut(row[2]);
                                 if (rClean) signaturesByRut[rClean] = sigObj;
+                            }
+                            if (row[3]) {
+                                const nClean = normalizeNameOnly(row[3]);
+                                if (nClean) signaturesByName[nClean] = sigObj;
                             }
                         }
                     }
@@ -613,7 +626,10 @@
                             else if (cellEstado === 'VACACIONES') estadoFinal = 'vacaciones';
 
                             const wKey = makeWorkerKey(sheetName, currentNombre);
-                            const sigInfo = signaturesByKey[wKey] || (currentRutClean ? signaturesByRut[currentRutClean] : null);
+                            const sigInfo = signaturesByKey[wKey]
+                                || (currentRutClean ? signaturesByRut[currentRutClean] : null)
+                                || signaturesByName[normalizeNameOnly(currentNombre)]
+                                || null;
                             const wPending = pendingByWorker[wKey] || [];
 
                             let worker = { 
