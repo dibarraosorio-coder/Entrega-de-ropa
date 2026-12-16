@@ -26,7 +26,6 @@
         .text-brand { color: #145c34; }
         .border-brand { border-color: #145c34; }
 
-        /* Área de firma: bloquea el scroll mientras el lápiz/dedo dibuja */
         #signatureCanvas {
             touch-action: none;
             cursor: crosshair;
@@ -49,11 +48,17 @@
             animation: spin 0.8s linear infinite;
         }
         @keyframes spin { to { transform: rotate(360deg); } }
+
+        .item-check {
+            width: 22px;
+            height: 22px;
+            accent-color: #145c34;
+            cursor: pointer;
+        }
     </style>
 </head>
 <body class="min-h-screen flex flex-col">
 
-    <!-- Logo oculto para incrustar en el PDF (mismo repositorio que el HTML) -->
     <img src="LOGO.png" id="hiddenLogo" style="display:none;" alt="Logo">
 
     <!-- OVERLAY DE CARGA -->
@@ -104,9 +109,11 @@
                         <option value="">Todos los Parques</option>
                     </select>
                     <select id="filterEstado" class="bg-[#f6faf7] border border-emerald-900/15 rounded-xl px-3 py-2.5 text-xs font-bold text-gray-700 outline-none">
-                        <option value="pendiente" selected>Solo Pendientes</option>
+                        <option value="por_entregar" selected>Pendientes y Parciales</option>
+                        <option value="pendiente">Solo Sin Entrega</option>
+                        <option value="parcial">⏳ Solo Post-Entrega (Parciales)</option>
+                        <option value="entregado">✓ Ya Entregados</option>
                         <option value="">Todos los Estados</option>
-                        <option value="entregado">Ya Entregados</option>
                     </select>
                 </div>
 
@@ -116,7 +123,6 @@
                 </div>
             </div>
 
-            <!-- Lista de tarjetas de trabajadores -->
             <div id="workerList" class="space-y-2.5"></div>
         </section>
 
@@ -127,6 +133,16 @@
             <button onclick="backToSearch()" class="inline-flex items-center gap-1.5 text-sm font-extrabold text-brand bg-white px-4 py-2 rounded-xl card-shadow border border-emerald-900/10 active:scale-95 transition">
                 ← Volver al buscador
             </button>
+
+            <!-- Banner modo Post-Entrega -->
+            <div id="postDeliveryBanner" class="hidden bg-amber-50 border-2 border-amber-400 rounded-2xl p-3.5 text-amber-900">
+                <p class="text-xs font-black uppercase tracking-wider flex items-center gap-1.5">
+                    <span>⏳</span> MODO POST-ENTREGA (ÍTEMS PENDIENTES)
+                </p>
+                <p class="text-[11px] font-semibold mt-1">
+                    Este trabajador ya recibió una entrega parcial. Solo se muestran los elementos que quedaron pendientes para generar su acta complementaria.
+                </p>
+            </div>
 
             <!-- Datos del trabajador -->
             <div class="bg-white rounded-2xl p-4 card-shadow border-l-4 border-brand">
@@ -147,23 +163,36 @@
                 </div>
             </div>
 
-            <!-- Listado de ítems a recibir -->
+            <!-- Listado de ítems con marcaje Entregado / Pendiente -->
             <div class="bg-white rounded-2xl p-4 card-shadow border border-emerald-900/10">
-                <h3 class="text-xs font-black uppercase text-brand tracking-wider mb-3">Detalle de Uniforme y EPP a Recibir</h3>
+                <div class="flex justify-between items-center mb-1">
+                    <h3 id="itemsSectionTitle" class="text-xs font-black uppercase text-brand tracking-wider">Detalle de Uniforme y EPP</h3>
+                    <span id="itemsCounterBadge" class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-brand"></span>
+                </div>
+                <p class="text-[11px] text-gray-500 font-semibold mb-3">
+                    Desmarca cualquier prenda que no tengas en stock para dejarla registrada como <strong>PENDIENTE</strong>.
+                </p>
+
                 <div class="overflow-hidden rounded-xl border border-gray-200">
                     <table class="w-full text-left text-xs">
                         <thead class="bg-[#145c34] text-white uppercase text-[10px]">
                             <tr>
-                                <th class="py-2 px-2 text-center w-12">Cant.</th>
-                                <th class="py-2 px-2">Ítem / Prenda</th>
-                                <th class="py-2 px-2 text-center w-16">Talla</th>
+                                <th class="py-2.5 px-2 text-center w-10">OK</th>
+                                <th class="py-2.5 px-1.5 text-center w-10">Cant.</th>
+                                <th class="py-2.5 px-2">Ítem / Prenda</th>
+                                <th class="py-2.5 px-1.5 text-center w-14">Talla</th>
                             </tr>
                         </thead>
                         <tbody id="wItemsBody" class="divide-y divide-gray-100 font-bold text-gray-800"></tbody>
                     </table>
                 </div>
+
+                <div id="pendingAlertBox" class="hidden mt-3 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl p-2.5 text-[11px] font-bold">
+                    ⏳ <span id="pendingAlertText"></span>
+                </div>
+
                 <p class="text-[11px] italic text-gray-500 mt-3 text-center">
-                    "Declaro recibir conforme los elementos arriba detallados para mi uso personal y obligatorio durante la jornada laboral."
+                    "Declaro recibir conforme los elementos marcados como ENTREGADO para mi uso personal y obligatorio durante la jornada laboral."
                 </p>
             </div>
 
@@ -201,15 +230,13 @@
         <!-- ======================================================= -->
         <section id="viewSuccess" class="hidden">
             <div class="bg-white rounded-3xl p-6 card-shadow text-center space-y-4 border border-emerald-900/10 mt-4">
-                <div class="w-16 h-16 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto text-3xl font-black">
+                <div id="successIconCircle" class="w-16 h-16 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto text-3xl font-black">
                     ✓
                 </div>
                 <div>
-                    <h2 class="text-xl font-black text-gray-900">¡Entrega Registrada!</h2>
+                    <h2 id="successTitle" class="text-xl font-black text-gray-900">¡Entrega Registrada!</h2>
                     <p id="successWorkerName" class="text-sm font-bold text-brand uppercase mt-1"></p>
-                    <p class="text-xs text-gray-500 mt-2">
-                        El acta firmada fue guardada automáticamente en Google Drive y el Excel quedó actualizado como <strong>ENTREGADO</strong>.
-                    </p>
+                    <p id="successDetailMsg" class="text-xs text-gray-500 mt-2"></p>
                 </div>
 
                 <div class="space-y-2.5 pt-2">
@@ -229,17 +256,38 @@
     </main>
 
     <script>
-        // URL ACTUALIZADA DE TU NUEVA IMPLEMENTACIÓN DE GOOGLE APPS SCRIPT
         const URL_GOOGLE_SCRIPT = "https://script.google.com/macros/s/AKfycbxk4nfeo7SR-GFzufQ9XSzN6H2xQT2znNo_Rc97IrqzIvMQJaTs51T0ZonFKJ-eYUnL/exec";
-        const infoKeywordsExact = ['nombre', 'rut', 'cargo', 'centro costo', 'cc', 'parque', 'id', 'modelo botín', 'modelo botin', 'doble dotación', 'doble dotacion', 'area', 'área', 'entregado'];
+
+        const infoKeywordsExact = [
+            'nombre', 'rut', 'cargo', 'centro costo', 'centro de costo',
+            'nombre centro costo', 'nombre centro de costo', 'cc', 'c.c.', 'c.c',
+            'parque', 'id', 'modelo botín', 'modelo botin',
+            'doble dotación', 'doble dotacion', 'area', 'área',
+            'entregado', 'sexo', 'género', 'genero'
+        ];
+
+        function isInfoColumn(hStr) {
+            const clean = hStr.toLowerCase().replace(/\s+/g, ' ').trim();
+            if (infoKeywordsExact.includes(clean)) return true;
+            if (clean.includes('centro') && clean.includes('costo')) return true;
+            if (clean === 'sexo' || clean === 'genero' || clean === 'género') return true;
+            return false;
+        }
+
+        function isExcludedFromDisplay(hStr) {
+            const clean = hStr.toLowerCase().replace(/\s+/g, ' ').trim();
+            return clean === 'entregado' || clean === 'sexo' || clean === 'genero' || clean === 'género';
+        }
 
         let allWorkers = [];
         let infoColumnsOrder = [];
+        let pendingByWorker = {};
         let selectedWorker = null;
+        let currentItemsState = [];
+        let isPostDeliveryMode = false;
         let lastGeneratedPdfDoc = null;
         let lastGeneratedFileName = "Acta.pdf";
 
-        // Elementos UI
         const loadingOverlay = document.getElementById('loadingOverlay');
         const loadingTitle = document.getElementById('loadingTitle');
         const loadingSub = document.getElementById('loadingSub');
@@ -265,10 +313,14 @@
             loadingOverlay.classList.add('hidden');
         }
 
+        function makeWorkerKey(sheet, nombre) {
+            return String(sheet || '').trim().toUpperCase() + '|||' + String(nombre || '').trim().toUpperCase();
+        }
+
         async function syncWorkers() {
             const syncIcon = document.getElementById('syncIcon');
             syncIcon.classList.add('animate-spin');
-            showLoader("Sincronizando nómina...", "Leyendo planilla desde Google Sheets");
+            showLoader("Sincronizando nómina...", "Leyendo planilla y pendientes desde Google Sheets");
 
             try {
                 const res = await fetch(URL_GOOGLE_SCRIPT + "?t=" + Date.now());
@@ -280,9 +332,32 @@
                 const workbook = XLSX.read(data.xlsxBase64, { type: 'base64' });
                 allWorkers = [];
                 infoColumnsOrder = [];
+                pendingByWorker = {};
 
+                // 1A. Leer hoja PENDIENTES si existe
+                const pendSheetName = workbook.SheetNames.find(s => s.trim().toUpperCase() === 'PENDIENTES');
+                if (pendSheetName) {
+                    const pRows = XLSX.utils.sheet_to_json(workbook.Sheets[pendSheetName], { header: 1 });
+                    for (let r = 1; r < pRows.length; r++) {
+                        const row = pRows[r];
+                        if (!row || row.length < 10) continue;
+                        const estadoPend = String(row[9] || '').trim().toUpperCase();
+                        if (estadoPend === 'PENDIENTE') {
+                            const key = makeWorkerKey(row[1], row[3]);
+                            if (!pendingByWorker[key]) pendingByWorker[key] = [];
+                            pendingByWorker[key].push({
+                                name: String(row[6] || '').trim().toUpperCase(),
+                                size: String(row[7] || '-').trim().toUpperCase(),
+                                qty: Number(row[8]) || 1
+                            });
+                        }
+                    }
+                }
+
+                // 1B. Leer hojas de trabajadores
                 workbook.SheetNames.forEach(sheetName => {
-                    if (sheetName.toUpperCase().startsWith("ENTREGADA") || sheetName.toUpperCase() === "CONSUMO GENERAL") return;
+                    const sUp = sheetName.trim().toUpperCase();
+                    if (sUp.startsWith("ENTREGADA") || sUp === "CONSUMO GENERAL" || sUp === "PENDIENTES" || sUp === "FIRMAS") return;
 
                     const sheet = workbook.Sheets[sheetName];
                     const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
@@ -290,24 +365,51 @@
 
                     let headerRowIdx = -1;
                     for (let i = 0; i < Math.min(5, rows.length); i++) {
-                        if (rows[i] && rows[i].some(cell => cell && cell.toString().toLowerCase().includes('nombre'))) {
+                        if (rows[i] && rows[i].some(cell => {
+                            if (!cell) return false;
+                            const cl = cell.toString().toLowerCase().trim();
+                            return cl === 'nombre' || (cl.includes('nombre') && !cl.includes('centro'));
+                        })) {
                             headerRowIdx = i; break;
                         }
                     }
                     if (headerRowIdx === -1) return;
 
-                    let qtyRowIdx = (headerRowIdx === 1) ? 0 : ((headerRowIdx === 0) ? 1 : headerRowIdx - 1);
                     const headers = rows[headerRowIdx];
-                    const qtyRow = rows[qtyRowIdx] || [];
+                    const nameColIdx = headers.findIndex(h => {
+                        if (!h) return false;
+                        const cl = h.toString().toLowerCase().trim();
+                        return cl === 'nombre' || (cl.includes('nombre') && !cl.includes('centro'));
+                    });
+                    if (nameColIdx === -1) return;
+
+                    let qtyRow = [];
+                    let dataStartIdx = headerRowIdx + 1;
+                    if (headerRowIdx > 0) {
+                        const prevRow = rows[headerRowIdx - 1] || [];
+                        const prevNameCell = prevRow[nameColIdx];
+                        if (!prevNameCell || String(prevNameCell).trim() === '') {
+                            qtyRow = prevRow;
+                        }
+                    } else if (rows.length > 1) {
+                        const nextRow = rows[1] || [];
+                        const nextNameCell = nextRow[nameColIdx];
+                        if (!nextNameCell || String(nextNameCell).trim() === '') {
+                            qtyRow = nextRow;
+                            dataStartIdx = 2;
+                        }
+                    }
+
                     let sheetInfoCols = [], sheetEppCols = [];
 
                     headers.forEach((headerName, idx) => {
                         if (!headerName) return;
                         const hStr = headerName.toString().trim();
-                        const hLower = hStr.toLowerCase();
-                        if (infoKeywordsExact.includes(hLower)) {
+                        if (isInfoColumn(hStr)) {
                             sheetInfoCols.push({ name: hStr, index: idx });
-                            if (!infoColumnsOrder.includes(hStr) && hLower !== 'entregado') infoColumnsOrder.push(hStr);
+                            if (!infoColumnsOrder.includes(hStr) && !isExcludedFromDisplay(hStr)) {
+                                infoColumnsOrder.push(hStr);
+                            }
                         } else {
                             let qty = qtyRow[idx];
                             qty = (qty !== undefined && qty !== null && qty !== '' && !isNaN(qty)) ? Number(qty) : 1;
@@ -315,33 +417,41 @@
                         }
                     });
 
-                    const entregadoColInfo = sheetInfoCols.find(c => c.name.toLowerCase() === 'entregado');
+                    const entregadoColInfo = sheetInfoCols.find(c => c.name.toLowerCase().trim() === 'entregado');
 
-                    for (let i = Math.max(headerRowIdx, qtyRowIdx) + 1; i < rows.length; i++) {
+                    for (let i = dataStartIdx; i < rows.length; i++) {
                         const row = rows[i];
                         if (!row || row.length === 0) continue;
-                        const nameCol = sheetInfoCols.find(c => c.name.toLowerCase().includes('nombre'));
-                        if (!nameCol || !row[nameCol.index]) continue;
+                        if (!row[nameColIdx] || String(row[nameColIdx]).trim() === '') continue;
 
+                        let currentNombre = String(row[nameColIdx]).trim();
                         let cellEstado = entregadoColInfo && row[entregadoColInfo.index] ? row[entregadoColInfo.index].toString().trim().toUpperCase() : '';
                         let estadoFinal = 'pendiente';
                         if (cellEstado === 'SI' || cellEstado === 'TRUE' || cellEstado === 'ENTREGADO') estadoFinal = 'entregado';
+                        else if (cellEstado === 'PARCIAL') estadoFinal = 'parcial';
                         else if (cellEstado === 'DESVINCULADO') estadoFinal = 'desvinculado';
                         else if (cellEstado === 'LICENCIA') estadoFinal = 'licencia';
                         else if (cellEstado === 'VACACIONES') estadoFinal = 'vacaciones';
 
+                        const pKey = makeWorkerKey(sheetName, currentNombre);
+                        const pendingItems = pendingByWorker[pKey] || [];
+                        if (pendingItems.length > 0 && estadoFinal !== 'desvinculado') {
+                            estadoFinal = 'parcial';
+                        }
+
                         let worker = {
                             id: sheetName + '_' + i,
-                            nombre: row[nameCol.index],
+                            nombre: currentNombre,
                             sheet: sheetName,
                             estado: estadoFinal,
+                            pendingItems: pendingItems,
                             info: {},
                             epps: [],
                             rawRow: row
                         };
 
                         sheetInfoCols.forEach(col => {
-                            if (col.name.toLowerCase() !== 'entregado') worker.info[col.name] = row[col.index] || '';
+                            if (!isExcludedFromDisplay(col.name)) worker.info[col.name] = row[col.index] || '';
                         });
 
                         sheetEppCols.forEach(col => {
@@ -366,12 +476,36 @@
         }
 
         function getField(worker, ...keywords) {
-            const col = infoColumnsOrder.find(c => {
-                let cl = c.toLowerCase();
-                return keywords.some(k => cl === k || cl.includes(k));
-            });
-            const val = col ? worker.info[col] : '';
-            return (val !== undefined && val !== null) ? String(val).trim() : '';
+            for (const k of keywords) {
+                const exactCol = infoColumnsOrder.find(c => c.toLowerCase().trim() === k);
+                if (exactCol && worker.info[exactCol] !== undefined && String(worker.info[exactCol]).trim() !== '') {
+                    return String(worker.info[exactCol]).trim();
+                }
+            }
+            for (const k of keywords) {
+                const partialCol = infoColumnsOrder.find(c => {
+                    const cl = c.toLowerCase().trim();
+                    if (k === 'nombre' && cl.includes('centro')) return false;
+                    return cl.includes(k);
+                });
+                if (partialCol && worker.info[partialCol] !== undefined && String(worker.info[partialCol]).trim() !== '') {
+                    return String(worker.info[partialCol]).trim();
+                }
+            }
+            return '';
+        }
+
+        function getCCField(worker) {
+            return getField(worker, 'centro costo', 'centro de costo', 'cc', 'c.c.', 'nombre centro costo', 'nombre centro de costo');
+        }
+
+        function getAreaField(worker) {
+            const directArea = getField(worker, 'área', 'area');
+            if (directArea) return directArea;
+            const directCC = getField(worker, 'centro costo', 'centro de costo', 'cc', 'c.c.');
+            const nombreCC = getField(worker, 'nombre centro costo', 'nombre centro de costo');
+            if (directCC && nombreCC && directCC !== nombreCC) return nombreCC;
+            return '';
         }
 
         function normalizeRut(str) {
@@ -402,7 +536,11 @@
             btnClearSearch.classList.toggle('hidden', query.length === 0);
 
             const filtered = allWorkers.filter(w => {
-                if (stVal && w.estado !== stVal) return false;
+                if (stVal === 'por_entregar') {
+                    if (w.estado !== 'pendiente' && w.estado !== 'parcial') return false;
+                } else if (stVal && w.estado !== stVal) {
+                    return false;
+                }
                 if (pVal && getField(w, 'parque') !== pVal) return false;
                 if (query) {
                     const nombre = getField(w, 'nombre').toLowerCase();
@@ -432,18 +570,21 @@
                 const nombre = getField(w, 'nombre');
                 const rut = getField(w, 'rut');
                 const parque = getField(w, 'parque');
-                const area = getField(w, 'area', 'área');
-                const badge = getBadgeInfo(w.estado);
+                const area = getAreaField(w) || getCCField(w);
+                const badge = getBadgeInfo(w.estado, w.pendingItems.length);
+                const itemDesc = w.estado === 'parcial' && w.pendingItems.length > 0
+                    ? `${w.pendingItems.length} ítem(s) pendiente(s)`
+                    : `${w.epps.length} ítems`;
 
                 html += `
-                    <button onclick="selectWorker('${w.id}')" class="w-full text-left bg-white rounded-2xl p-4 card-shadow border border-emerald-900/10 active:scale-[0.98] transition flex items-center justify-between gap-3">
+                    <button onclick="selectWorker('${w.id}')" class="w-full text-left bg-white rounded-2xl p-4 card-shadow border ${w.estado === 'parcial' ? 'border-amber-400' : 'border-emerald-900/10'} active:scale-[0.98] transition flex items-center justify-between gap-3">
                         <div class="min-w-0">
                             <div class="flex items-center gap-2 mb-1">
                                 <span class="text-xs font-black text-brand bg-emerald-50 px-2 py-0.5 rounded-md">${rut || 'SIN RUT'}</span>
                                 <span class="text-[10px] font-black px-2 py-0.5 rounded-full uppercase ${badge.cls}">${badge.text}</span>
                             </div>
                             <p class="font-extrabold text-sm text-gray-900 truncate uppercase">${nombre}</p>
-                            <p class="text-[11px] font-semibold text-gray-500 truncate">${parque} • ${area} • ${w.epps.length} ítems</p>
+                            <p class="text-[11px] font-semibold text-gray-500 truncate">${parque}${area ? ' • ' + area : ''} • ${itemDesc}</p>
                         </div>
                         <span class="text-brand font-black text-xl shrink-0">›</span>
                     </button>
@@ -457,8 +598,9 @@
             workerList.innerHTML = html;
         }
 
-        function getBadgeInfo(estado) {
+        function getBadgeInfo(estado, pendingCount = 0) {
             if (estado === 'entregado') return { text: '✓ Entregado', cls: 'bg-emerald-100 text-emerald-800' };
+            if (estado === 'parcial') return { text: `⏳ Parcial (${pendingCount || 'Pend.'})`, cls: 'bg-amber-100 text-amber-900' };
             if (estado === 'desvinculado') return { text: 'Desvinculado', cls: 'bg-red-100 text-red-700' };
             if (estado === 'licencia') return { text: 'Licencia', cls: 'bg-amber-100 text-amber-800' };
             if (estado === 'vacaciones') return { text: 'Vacaciones', cls: 'bg-blue-100 text-blue-800' };
@@ -498,7 +640,6 @@
                     }
                 }
 
-                // Regla estricta para PV2 segundo ítem (Columna J ítem, Columna H talla)
                 if (worker.sheet.trim().toUpperCase() === 'PV2' && index === 1) {
                     const valColH = worker.rawRow[7];
                     const valColJ = worker.rawRow[9];
@@ -512,7 +653,8 @@
                     items.push({
                         qty: epp.qty,
                         name: dName.toString().toUpperCase(),
-                        size: detalle ? detalle.toString().toUpperCase() : '-'
+                        size: detalle ? detalle.toString().toUpperCase() : '-',
+                        delivered: true
                     });
                 });
             });
@@ -520,7 +662,7 @@
         }
 
         // ============================================================
-        // 4. SELECCIÓN DE TRABAJADOR Y PANEL DE FIRMA (CANVAS)
+        // 4. SELECCIÓN DE TRABAJADOR Y MARCAJE DE ÍTEMS ENTREGADOS / PENDIENTES
         // ============================================================
         window.selectWorker = function(id) {
             const w = allWorkers.find(x => x.id === id);
@@ -531,14 +673,21 @@
             }
 
             selectedWorker = w;
+            isPostDeliveryMode = (w.estado === 'parcial' && w.pendingItems && w.pendingItems.length > 0);
+
+            document.getElementById('postDeliveryBanner').classList.toggle('hidden', !isPostDeliveryMode);
+            document.getElementById('itemsSectionTitle').textContent = isPostDeliveryMode
+                ? 'Ítems Faltantes por Entregar (Post-Entrega)'
+                : 'Detalle de Uniforme y EPP a Recibir';
+
             document.getElementById('wNombre').textContent = getField(w, 'nombre');
             document.getElementById('wRut').textContent = getField(w, 'rut') || '-';
             document.getElementById('wParque').textContent = getField(w, 'parque') || '-';
-            document.getElementById('wArea').textContent = getField(w, 'area', 'área') || '-';
+            document.getElementById('wArea').textContent = getAreaField(w) || '-';
             document.getElementById('wCargo').textContent = getField(w, 'cargo') || '-';
-            document.getElementById('wCC').textContent = getField(w, 'centro', 'costo') || '-';
+            document.getElementById('wCC').textContent = getCCField(w) || '-';
 
-            const badge = getBadgeInfo(w.estado);
+            const badge = getBadgeInfo(w.estado, w.pendingItems.length);
             const wBadge = document.getElementById('wBadge');
             wBadge.textContent = badge.text;
             wBadge.className = `text-[10px] font-black px-2.5 py-1 rounded-full uppercase shrink-0 ${badge.cls}`;
@@ -549,19 +698,18 @@
                 String(hoy.getMonth() + 1).padStart(2, '0') + ' / ' +
                 hoy.getFullYear();
 
-            const items = getResolvedItems(w);
-            const tbody = document.getElementById('wItemsBody');
-            if (items.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="3" class="py-4 text-center text-gray-400">Sin elementos asignados</td></tr>';
+            if (isPostDeliveryMode) {
+                currentItemsState = w.pendingItems.map(it => ({
+                    qty: it.qty,
+                    name: it.name,
+                    size: it.size || '-',
+                    delivered: true
+                }));
             } else {
-                tbody.innerHTML = items.map(it => `
-                    <tr>
-                        <td class="py-2.5 px-2 text-center text-brand font-black">${it.qty}</td>
-                        <td class="py-2.5 px-2">${it.name}</td>
-                        <td class="py-2.5 px-2 text-center">${it.size}</td>
-                    </tr>
-                `).join('');
+                currentItemsState = getResolvedItems(w);
             }
+
+            renderItemsTable();
 
             viewSearch.classList.add('hidden');
             viewSuccess.classList.add('hidden');
@@ -571,6 +719,63 @@
             setTimeout(initSignatureCanvas, 50);
         };
 
+        function renderItemsTable() {
+            const tbody = document.getElementById('wItemsBody');
+            if (currentItemsState.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="4" class="py-4 text-center text-gray-400">Sin elementos asignados</td></tr>';
+                updateItemsSummary();
+                return;
+            }
+
+            tbody.innerHTML = currentItemsState.map((it, idx) => `
+                <tr onclick="toggleItemStatus(${idx})" class="cursor-pointer transition ${it.delivered ? 'bg-white' : 'bg-amber-50/90'}">
+                    <td class="py-2.5 px-2 text-center" onclick="event.stopPropagation()">
+                        <input type="checkbox" class="item-check" ${it.delivered ? 'checked' : ''} onchange="toggleItemStatus(${idx})">
+                    </td>
+                    <td class="py-2.5 px-1.5 text-center ${it.delivered ? 'text-brand' : 'text-amber-700'} font-black">${it.qty}</td>
+                    <td class="py-2.5 px-2">
+                        <div class="${it.delivered ? 'text-gray-900' : 'text-amber-900 line-through'}">${it.name}</div>
+                        <span class="inline-block mt-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded ${it.delivered ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-200 text-amber-900'}">
+                            ${it.delivered ? '✓ ENTREGA HOY' : '⏳ QUEDA PENDIENTE'}
+                        </span>
+                    </td>
+                    <td class="py-2.5 px-1.5 text-center text-gray-700">${it.size}</td>
+                </tr>
+            `).join('');
+
+            updateItemsSummary();
+        }
+
+        window.toggleItemStatus = function(idx) {
+            if (!currentItemsState[idx]) return;
+            currentItemsState[idx].delivered = !currentItemsState[idx].delivered;
+            renderItemsTable();
+        };
+
+        function updateItemsSummary() {
+            const total = currentItemsState.length;
+            const deliveredCount = currentItemsState.filter(i => i.delivered).length;
+            const pendingCount = total - deliveredCount;
+
+            const counterBadge = document.getElementById('itemsCounterBadge');
+            counterBadge.textContent = `${deliveredCount} de ${total} hoy`;
+
+            const alertBox = document.getElementById('pendingAlertBox');
+            const alertText = document.getElementById('pendingAlertText');
+            const confirmBtn = document.getElementById('btnConfirmSign');
+
+            if (pendingCount > 0) {
+                alertBox.classList.remove('hidden');
+                alertText.textContent = `${pendingCount} ítem(s) quedarán registrados como PENDIENTES para post-entrega. El trabajador quedará con estado PARCIAL.`;
+                confirmBtn.innerHTML = '<span>⏳ Confirmar Entrega Parcial y Guardar PDF</span>';
+            } else {
+                alertBox.classList.add('hidden');
+                confirmBtn.innerHTML = isPostDeliveryMode
+                    ? '<span>✅ Confirmar Post-Entrega y Completar Acta</span>'
+                    : '<span>✅ Confirmar y Guardar PDF en Drive</span>';
+            }
+        }
+
         window.backToSearch = function() {
             viewSign.classList.add('hidden');
             viewSuccess.classList.add('hidden');
@@ -578,11 +783,15 @@
             renderWorkerList();
         };
 
-        // --- Lógica del Canvas de Firma (Optimizado para lápiz óptico y dedo) ---
+        // ============================================================
+        // 5. CANVAS DE FIRMA + CAPTURA VECTORIAL ULTRALIVIANA (SVG)
+        // ============================================================
         const canvas = document.getElementById('signatureCanvas');
         const ctx = canvas.getContext('2d');
         let isDrawing = false;
         let hasSigned = false;
+        let strokes = [];
+        let currentStroke = null;
 
         function initSignatureCanvas() {
             const ratio = Math.max(window.devicePixelRatio || 1, 1);
@@ -600,10 +809,7 @@
 
         function getCanvasPoint(e) {
             const rect = canvas.getBoundingClientRect();
-            return {
-                x: e.clientX - rect.left,
-                y: e.clientY - rect.top
-            };
+            return { x: e.clientX - rect.left, y: e.clientY - rect.top };
         }
 
         canvas.addEventListener('pointerdown', (e) => {
@@ -613,6 +819,9 @@
             const pt = getCanvasPoint(e);
             ctx.beginPath();
             ctx.moveTo(pt.x, pt.y);
+
+            currentStroke = [{ x: pt.x, y: pt.y }];
+            strokes.push(currentStroke);
 
             if (!hasSigned) {
                 hasSigned = true;
@@ -629,11 +838,21 @@
             const pt = getCanvasPoint(e);
             ctx.lineTo(pt.x, pt.y);
             ctx.stroke();
+
+            if (currentStroke && currentStroke.length > 0) {
+                const last = currentStroke[currentStroke.length - 1];
+                const dx = pt.x - last.x;
+                const dy = pt.y - last.y;
+                if (dx * dx + dy * dy >= 4) {
+                    currentStroke.push({ x: pt.x, y: pt.y });
+                }
+            }
         });
 
         function stopDrawing() {
             if (!isDrawing) return;
             isDrawing = false;
+            currentStroke = null;
             ctx.closePath();
         }
         canvas.addEventListener('pointerup', stopDrawing);
@@ -642,14 +861,68 @@
         window.clearSignature = function() {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             hasSigned = false;
+            strokes = [];
+            currentStroke = null;
             document.getElementById('sigPlaceholder').classList.remove('hidden');
             const statusEl = document.getElementById('sigStatus');
             statusEl.textContent = 'Pendiente de firma';
             statusEl.className = 'text-amber-600';
         };
 
+        // Genera una representación vectorial compacta ("W,H|M...L...") recortada a la firma real
+        function buildCompactSignatureSvg() {
+            if (!strokes || strokes.length === 0) return "";
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            strokes.forEach(st => {
+                st.forEach(p => {
+                    if (p.x < minX) minX = p.x;
+                    if (p.y < minY) minY = p.y;
+                    if (p.x > maxX) maxX = p.x;
+                    if (p.y > maxY) maxY = p.y;
+                });
+            });
+            if (!isFinite(minX)) return "";
+
+            const pad = 8;
+            const w = Math.max(20, Math.round(maxX - minX + pad * 2));
+            const h = Math.max(15, Math.round(maxY - minY + pad * 2));
+
+            let workingStrokes = strokes.map(st => st.map(p => ({
+                x: Math.round(p.x - minX + pad),
+                y: Math.round(p.y - minY + pad)
+            })));
+
+            const encodePath = (arr) => arr.map(st => {
+                if (st.length === 0) return '';
+                if (st.length === 1) return `M${st[0].x} ${st[0].y}L${st[0].x + 1} ${st[0].y}`;
+                let d = `M${st[0].x} ${st[0].y}`;
+                for (let i = 1; i < st.length; i++) {
+                    d += `L${st[i].x} ${st[i].y}`;
+                }
+                return d;
+            }).join('');
+
+            let pathStr = encodePath(workingStrokes);
+
+            // Garantizar peso ultraliviano (< 12.000 caracteres) incluso con firmas muy extensas
+            let guard = 0;
+            while (pathStr.length > 12000 && guard < 4) {
+                workingStrokes = workingStrokes.map(st => {
+                    if (st.length <= 3) return st;
+                    const reduced = [st[0]];
+                    for (let i = 2; i < st.length - 1; i += 2) reduced.push(st[i]);
+                    reduced.push(st[st.length - 1]);
+                    return reduced;
+                });
+                pathStr = encodePath(workingStrokes);
+                guard++;
+            }
+
+            return `${w},${h}|${pathStr}`;
+        }
+
         // ============================================================
-        // 5. GENERAR PDF VECTORIAL CON LOGO + FIRMA Y SUBIR A DRIVE
+        // 6. GENERAR PDF VECTORIAL CON ESTADOS POR ÍTEM + FIRMA
         // ============================================================
         function getLogoBase64() {
             return new Promise((resolve) => {
@@ -671,15 +944,14 @@
             });
         }
 
-        async function buildOfficialPDF(worker, signatureDataUrl, sigAspectRatio) {
+        async function buildOfficialPDF(worker, itemsState, signatureDataUrl, sigAspectRatio, postDelivery) {
             const { jsPDF } = window.jspdf;
             const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
-            const pageW = doc.internal.pageSize.getWidth(); // 215.9mm
-            const pageH = doc.internal.pageSize.getHeight(); // 279.4mm
+            const pageW = doc.internal.pageSize.getWidth();
+            const pageH = doc.internal.pageSize.getHeight();
             const margin = 18;
-            const green = [20, 92, 52]; // #145c34
+            const green = [20, 92, 52];
 
-            // 1. Cabecera: Logo + Título
             const logoInfo = await getLogoBase64();
             if (logoInfo) {
                 const logoW = 58;
@@ -693,22 +965,26 @@
             }
 
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(12);
+            doc.setFontSize(11.5);
             doc.setTextColor(...green);
-            doc.text('ACTA DE RECEPCIÓN DE EQUIPO DE PROTECCIÓN', margin + 66, 21);
-            doc.text('PERSONAL Y UNIFORME', margin + 66, 27);
+            if (postDelivery) {
+                doc.text('ACTA DE POST-ENTREGA (ÍTEMS PENDIENTES)', margin + 66, 21);
+                doc.text('EQUIPO DE PROTECCIÓN PERSONAL Y UNIFORME', margin + 66, 27);
+            } else {
+                doc.text('ACTA DE RECEPCIÓN DE EQUIPO DE PROTECCIÓN', margin + 66, 21);
+                doc.text('PERSONAL Y UNIFORME', margin + 66, 27);
+            }
 
             doc.setDrawColor(...green);
             doc.setLineWidth(1);
             doc.line(margin, 37, pageW - margin, 37);
 
-            // 2. Cuadro de Datos del Trabajador
             const nombre = getField(worker, 'nombre').toUpperCase();
             const rut = getField(worker, 'rut').toUpperCase();
             const parque = getField(worker, 'parque').toUpperCase();
-            const area = getField(worker, 'area', 'área').toUpperCase();
+            const area = getAreaField(worker).toUpperCase();
             const cargo = getField(worker, 'cargo').toUpperCase();
-            const cc = getField(worker, 'centro', 'costo').toUpperCase();
+            const cc = getCCField(worker).toUpperCase();
 
             const boxTop = 44;
             doc.setDrawColor(...green);
@@ -738,16 +1014,20 @@
             drawInfoRow(col1X, boxTop + 23, 'CARGO', cargo, 56);
             drawInfoRow(col2X, boxTop + 23, 'CENTRO COSTO', cc, 54);
 
-            // 3. Tabla de Ítems
-            const items = getResolvedItems(worker);
-            const tableBodyData = items.length > 0
-                ? items.map(it => [String(it.qty), it.name, it.size === '-' ? '' : it.size])
-                : [['-', 'SIN ELEMENTOS ASIGNADOS', '-']];
+            const hasPending = itemsState.some(it => !it.delivered);
+            const tableBodyData = itemsState.length > 0
+                ? itemsState.map(it => [
+                    String(it.qty),
+                    it.name,
+                    it.size === '-' ? '' : it.size,
+                    it.delivered ? 'ENTREGADO' : 'PENDIENTE'
+                ])
+                : [['-', 'SIN ELEMENTOS ASIGNADOS', '-', '-']];
 
             doc.autoTable({
                 startY: 78,
                 margin: { left: margin, right: margin },
-                head: [['CANTIDAD', 'ITEM', 'TALLA']],
+                head: [['CANTIDAD', 'ITEM', 'TALLA', 'ESTADO']],
                 body: tableBodyData,
                 theme: 'plain',
                 headStyles: {
@@ -765,31 +1045,48 @@
                     lineWidth: { bottom: 0.3 }
                 },
                 columnStyles: {
-                    0: { halign: 'center', cellWidth: 25 },
+                    0: { halign: 'center', cellWidth: 22 },
                     1: { halign: 'left' },
-                    2: { halign: 'center', cellWidth: 28 }
+                    2: { halign: 'center', cellWidth: 26 },
+                    3: { halign: 'center', cellWidth: 28 }
                 },
                 didParseCell: function(data) {
-                    if (data.section === 'head' && (data.column.index === 0 || data.column.index === 2)) {
+                    if (data.section === 'head' && (data.column.index === 0 || data.column.index === 2 || data.column.index === 3)) {
                         data.cell.styles.halign = 'center';
+                    }
+                    if (data.section === 'body' && data.column.index === 3) {
+                        if (data.cell.raw === 'PENDIENTE') {
+                            data.cell.styles.textColor = [180, 83, 9];
+                        } else if (data.cell.raw === 'ENTREGADO') {
+                            data.cell.styles.textColor = [20, 92, 52];
+                        }
                     }
                 }
             });
 
             let y = doc.lastAutoTable.finalY + 2;
 
-            // Línea verde cierre tabla
             doc.setDrawColor(...green);
             doc.setLineWidth(1);
             doc.line(margin, y, pageW - margin, y);
-            y += 14;
+            y += 10;
 
-            if (y > pageH - 72) {
+            if (y > pageH - 78) {
                 doc.addPage();
                 y = 25;
             }
 
-            // 4. Declaración
+            if (hasPending) {
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(8.5);
+                doc.setTextColor(180, 83, 9);
+                doc.text(
+                    'OBSERVACIÓN: Los elementos marcados como PENDIENTE quedan por entregar en una fecha posterior mediante acta complementaria.',
+                    pageW / 2, y, { align: 'center', maxWidth: pageW - margin * 2 }
+                );
+                y += 10;
+            }
+
             doc.setDrawColor(229, 231, 235);
             doc.setLineWidth(0.3);
             doc.line(margin, y, pageW - margin, y);
@@ -799,12 +1096,11 @@
             doc.setFontSize(9);
             doc.setTextColor(75, 85, 99);
             doc.text(
-                'Declaro recibir conforme los elementos arriba detallados para mi uso personal y obligatorio durante la jornada laboral.',
+                'Declaro recibir conforme los elementos marcados como ENTREGADO para mi uso personal y obligatorio durante la jornada laboral.',
                 pageW / 2, y, { align: 'center', maxWidth: pageW - margin * 2 }
             );
-            y += 18;
+            y += 16;
 
-            // 5. Bloque Fecha (izquierda) y Firma Digital (derecha)
             const hoy = new Date();
             const fechaActual =
                 String(hoy.getDate()).padStart(2, '0') + ' / ' +
@@ -824,7 +1120,6 @@
             doc.setLineWidth(0.7);
             doc.line(margin, y + 24, margin + 55, y + 24);
 
-            // Recuadro de firma manteniendo proporción natural del trazo
             const sigBoxW = 82;
             const sigBoxH = 28;
             const sigBoxX = pageW - margin - sigBoxW;
@@ -858,37 +1153,57 @@
             doc.setTextColor(0, 0, 0);
             doc.text(nombre, sigBoxX + sigBoxW / 2, y + 3 + sigBoxH + 7, { align: 'center', maxWidth: sigBoxW });
 
-            // Sello de trazabilidad digital
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(7);
             doc.setTextColor(150, 150, 150);
             const horaStr = hoy.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
-            doc.text(`Firmado digitalmente el ${fechaActual} a las ${horaStr} • RUT ${rut}`, pageW / 2, pageH - 10, { align: 'center' });
+            const tipoDoc = postDelivery ? 'Post-entrega' : (hasPending ? 'Entrega parcial' : 'Entrega completa');
+            doc.text(`${tipoDoc} • Firmado digitalmente el ${fechaActual} a las ${horaStr} • RUT ${rut}`, pageW / 2, pageH - 10, { align: 'center' });
 
             return doc;
         }
 
         window.confirmarYGuardar = async function() {
             if (!selectedWorker) return;
+
+            const deliveredItems = currentItemsState.filter(it => it.delivered).map(it => ({
+                name: it.name, size: it.size === '-' ? 'N/A' : it.size, qty: it.qty
+            }));
+            const pendingItems = currentItemsState.filter(it => !it.delivered).map(it => ({
+                name: it.name, size: it.size === '-' ? 'N/A' : it.size, qty: it.qty
+            }));
+
+            if (deliveredItems.length === 0) {
+                alert("Debes dejar al menos 1 ítem marcado como entregado hoy para firmar un acta.");
+                return;
+            }
             if (!hasSigned) {
                 alert("El trabajador debe firmar en el recuadro antes de confirmar.");
                 return;
             }
 
-            showLoader("Generando y guardando PDF...", "Subiendo acta firmada a Google Drive y actualizando Excel");
+            showLoader("Generando y guardando PDF...", "Subiendo acta firmada a Google Drive y registrando firma digital");
 
             try {
                 const signatureDataUrl = canvas.toDataURL('image/png');
+                const signatureSvg = buildCompactSignatureSvg();
                 const sigAspectRatio = canvas.width / canvas.height;
-                const doc = await buildOfficialPDF(selectedWorker, signatureDataUrl, sigAspectRatio);
+                const doc = await buildOfficialPDF(selectedWorker, currentItemsState, signatureDataUrl, sigAspectRatio, isPostDeliveryMode);
                 lastGeneratedPdfDoc = doc;
 
                 const cleanRut = getField(selectedWorker, 'rut').replace(/[^a-zA-Z0-9-]/g, '') || 'SIN_RUT';
                 const cleanName = getField(selectedWorker, 'nombre').replace(/[^a-zA-Z0-9 ]/g, '').trim();
-                lastGeneratedFileName = `ACTA_${cleanRut}_${cleanName}.pdf`;
+                const prefix = isPostDeliveryMode ? 'POSTENTREGA' : (pendingItems.length > 0 ? 'PARCIAL' : 'ACTA');
+                lastGeneratedFileName = `${prefix}_${cleanRut}_${cleanName}.pdf`;
 
                 const pdfDataUri = doc.output('datauristring');
                 const pdfBase64 = pdfDataUri.split(',')[1];
+
+                const hoy = new Date();
+                const fechaFirmaStr =
+                    String(hoy.getDate()).padStart(2, '0') + ' / ' +
+                    String(hoy.getMonth() + 1).padStart(2, '0') + ' / ' +
+                    hoy.getFullYear();
 
                 const payload = {
                     action: 'saveSignedPDF',
@@ -896,6 +1211,12 @@
                     nombre: selectedWorker.nombre,
                     rut: getField(selectedWorker, 'rut'),
                     parque: getField(selectedWorker, 'parque'),
+                    area: getAreaField(selectedWorker) || getCCField(selectedWorker),
+                    isPostDelivery: isPostDeliveryMode,
+                    deliveredItems: deliveredItems,
+                    pendingItems: pendingItems,
+                    signatureSvg: signatureSvg,
+                    fechaFirma: fechaFirmaStr,
                     pdfBase64: pdfBase64
                 };
 
@@ -910,9 +1231,26 @@
                     throw new Error(result.error || "No se pudo guardar el archivo en Google Drive.");
                 }
 
-                selectedWorker.estado = 'entregado';
+                selectedWorker.pendingItems = pendingItems.map(p => ({ name: p.name, size: p.size, qty: p.qty }));
+                selectedWorker.estado = pendingItems.length > 0 ? 'parcial' : 'entregado';
 
                 document.getElementById('successWorkerName').textContent = getField(selectedWorker, 'nombre');
+                const iconCircle = document.getElementById('successIconCircle');
+                const titleEl = document.getElementById('successTitle');
+                const detailEl = document.getElementById('successDetailMsg');
+
+                if (pendingItems.length > 0) {
+                    iconCircle.textContent = '⏳';
+                    iconCircle.className = 'w-16 h-16 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto text-3xl font-black';
+                    titleEl.textContent = 'Entrega Parcial Registrada';
+                    detailEl.innerHTML = `Se guardó el PDF en Drive y la firma digital en el sistema (${deliveredItems.length} entregado(s), ${pendingItems.length} pendiente(s)).`;
+                } else {
+                    iconCircle.textContent = '✓';
+                    iconCircle.className = 'w-16 h-16 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto text-3xl font-black';
+                    titleEl.textContent = isPostDeliveryMode ? '¡Post-Entrega Completada!' : '¡Entrega Completa Registrada!';
+                    detailEl.innerHTML = `El acta firmada se guardó en Google Drive, la firma quedó disponible para los reportes PDF y el Excel se actualizó como <strong>ENTREGADO (SI)</strong>.`;
+                }
+
                 const driveBtn = document.getElementById('btnOpenDrivePdf');
                 if (result.pdfUrl) {
                     driveBtn.href = result.pdfUrl;
@@ -926,7 +1264,7 @@
                 window.scrollTo({ top: 0, behavior: 'smooth' });
 
             } catch (err) {
-                alert("Hubo un problema al guardar en Drive:\n" + err.message + "\n\nVerifica que la implementación en Apps Script tenga acceso 'Cualquier persona' y permisos de Drive aceptados.");
+                alert("Hubo un problema al guardar en Drive:\n" + err.message);
             } finally {
                 hideLoader();
             }
